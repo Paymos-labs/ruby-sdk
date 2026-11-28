@@ -308,37 +308,8 @@ class RefundConformanceTest < Minitest::Test
   end
 end
 
-class InvoiceProductsConformanceTest < Minitest::Test
+class InvoiceProductsWireConformanceTest < Minitest::Test
   CONTRACT = SignatureConformanceTest::CONTRACT
-  RBS = File.read(File.expand_path('../sig/paymos.rbs', __dir__))
-
-  def test_invoice_product_to_h_omits_nil_optional_keys
-    assert_equal %i[title description quantity unit_amount], Paymos::InvoiceProduct.field_names
-    minimal = Paymos::InvoiceProduct.new(title: 'Priority Support', quantity: 1, unit_amount: '12.00')
-    assert_equal({ title: 'Priority Support', quantity: 1, unit_amount: '12.00' }, minimal.to_h)
-    assert_nil minimal.description
-
-    explicit_nil = Paymos::InvoiceProduct.new(
-      title: 'Priority Support', description: nil, quantity: 1, unit_amount: '12.00'
-    )
-    assert_equal({ title: 'Priority Support', quantity: 1, unit_amount: '12.00' }, explicit_nil.to_h)
-
-    full = Paymos::InvoiceProduct.new(
-      title: 'Studio Pro',
-      description: 'One-month access',
-      quantity: 2,
-      unit_amount: '24.50'
-    )
-    assert_equal(
-      {
-        title: 'Studio Pro',
-        description: 'One-month access',
-        quantity: 2,
-        unit_amount: '24.50'
-      },
-      full.to_h
-    )
-  end
 
   def test_invoice_products_transport_conformance_and_legacy_deserialization
     vectors = CONTRACT.fetch('vectors').fetch('invoices')
@@ -430,6 +401,174 @@ class InvoiceProductsConformanceTest < Minitest::Test
     assert_nil null_invoice.order.products
   end
 
+  def test_invoice_products_strips_retired_image_keys_without_mutating_caller_hashes
+    vectors = CONTRACT.fetch('vectors').fetch('invoices')
+    captured = []
+    transport = lambda do |_method, _url, _headers, body, _timeout|
+      captured << JSON.parse(body)
+      Paymos::Response.new(status: 200, body: JSON.generate(vectors.fetch('create_multi_product').fetch('response')),
+                           headers: {})
+    end
+    client = Paymos::Client.new(api_key: 'pk', api_secret: 'sk', transport:, max_retries: 0)
+
+    product_a = {
+      'title' => 'Studio Pro',
+      'description' => 'One-month access',
+      'quantity' => 2,
+      'unit_amount' => '24.50',
+      'image_url' => 'https://cdn.example/retired.png',
+      'sku' => 'SKU-001'
+    }
+    product_b = {
+      title: 'Priority Support',
+      description: nil,
+      quantity: 1,
+      unit_amount: '12.00',
+      image_url: nil,
+      imageUrl: 'https://cdn.example/retired-camel.png',
+      custom_tag: 'keep-me'
+    }
+    snapshot_a = JSON.generate(product_a)
+    snapshot_b = JSON.generate(product_b)
+
+    client.invoices.create(
+      project_id: 'prj_1',
+      amount: '59.00',
+      currency: 'USD',
+      external_order_id: 'order-legacy-image-strip',
+      products: [product_a, product_b]
+    )
+
+    sent_products = captured[0].fetch('products')
+    assert_equal(
+      [
+        {
+          'title' => 'Studio Pro',
+          'description' => 'One-month access',
+          'quantity' => 2,
+          'unit_amount' => '24.50',
+          'sku' => 'SKU-001'
+        },
+        {
+          'title' => 'Priority Support',
+          'quantity' => 1,
+          'unit_amount' => '12.00',
+          'custom_tag' => 'keep-me'
+        }
+      ],
+      sent_products
+    )
+    sent_products.each do |item|
+      refute item.key?('image_url')
+      refute item.key?('imageUrl')
+    end
+    assert_equal snapshot_a, JSON.generate(product_a)
+    assert_equal snapshot_b, JSON.generate(product_b)
+  end
+end
+
+class InvoiceProductModelConformanceTest < Minitest::Test
+  CONTRACT = SignatureConformanceTest::CONTRACT
+  RBS = File.read(File.expand_path('../sig/paymos.rbs', __dir__))
+
+  def test_invoice_product_to_h_omits_nil_optional_keys
+    assert_equal %i[title description quantity unit_amount], Paymos::InvoiceProduct.field_names
+    minimal = Paymos::InvoiceProduct.new(title: 'Priority Support', quantity: 1, unit_amount: '12.00')
+    assert_equal({ title: 'Priority Support', quantity: 1, unit_amount: '12.00' }, minimal.to_h)
+    assert_nil minimal.description
+
+    explicit_nil = Paymos::InvoiceProduct.new(
+      title: 'Priority Support', description: nil, quantity: 1, unit_amount: '12.00'
+    )
+    assert_equal({ title: 'Priority Support', quantity: 1, unit_amount: '12.00' }, explicit_nil.to_h)
+
+    full = Paymos::InvoiceProduct.new(
+      title: 'Studio Pro',
+      description: 'One-month access',
+      quantity: 2,
+      unit_amount: '24.50'
+    )
+    assert_equal(
+      {
+        title: 'Studio Pro',
+        description: 'One-month access',
+        quantity: 2,
+        unit_amount: '24.50'
+      },
+      full.to_h
+    )
+  end
+
+  def test_invoice_product_legacy_image_url_compatibility_omitted_from_wire
+    with_nil = Paymos::InvoiceProduct.new(
+      title: 'Priority Support',
+      description: nil,
+      image_url: nil,
+      quantity: 1,
+      unit_amount: '12.00'
+    )
+    assert_nil with_nil.image_url
+    assert_nil with_nil[:image_url]
+    assert_equal({ title: 'Priority Support', quantity: 1, unit_amount: '12.00' }, with_nil.to_h)
+    refute with_nil.to_h.key?(:image_url)
+
+    with_url = Paymos::InvoiceProduct.new(
+      title: 'Studio Pro',
+      description: 'One-month access',
+      image_url: 'https://cdn.example/retired.png',
+      quantity: 2,
+      unit_amount: '24.50'
+    )
+    assert_equal 'https://cdn.example/retired.png', with_url.image_url
+    assert_equal 'https://cdn.example/retired.png', with_url[:image_url]
+    assert_equal(
+      { title: 'Studio Pro', description: 'One-month access', quantity: 2, unit_amount: '24.50' },
+      with_url.to_h
+    )
+    refute with_url.to_h.key?(:image_url)
+
+    assert_raises(ArgumentError) do
+      Paymos::InvoiceProduct.new(title: 'Bad', quantity: 1, unit_amount: '1.00', unexpected: 'nope')
+    end
+
+    legacy_response = Paymos::InvoiceProduct.from(
+      'title' => 'Studio Pro',
+      'description' => 'One-month access',
+      'image_url' => 'https://cdn.example/historical.png',
+      'quantity' => 2,
+      'unit_amount' => '24.50'
+    )
+    assert_equal 'https://cdn.example/historical.png', legacy_response.image_url
+    refute legacy_response.to_h.key?(:image_url)
+
+    null_image_response = Paymos::InvoiceProduct.from(
+      'title' => 'Priority Support',
+      'image_url' => nil,
+      'quantity' => 1,
+      'unit_amount' => '12.00'
+    )
+    assert_nil null_image_response.image_url
+
+    vectors = CONTRACT.fetch('vectors').fetch('invoices')
+    single_fixture = vectors.fetch('create_single_product')
+    captured_body = nil
+    transport = lambda do |_method, _url, _headers, body, _timeout|
+      captured_body = JSON.parse(body)
+      Paymos::Response.new(status: 200, body: JSON.generate(single_fixture.fetch('response')), headers: {})
+    end
+    client = Paymos::Client.new(api_key: 'pk', api_secret: 'sk', transport:, max_retries: 0)
+    body_fixture = single_fixture.fetch('body')
+    client.invoices.create(
+      project_id: body_fixture.fetch('project_id'),
+      amount: body_fixture.fetch('amount'),
+      currency: body_fixture.fetch('currency'),
+      external_order_id: body_fixture.fetch('external_order_id'),
+      products: [with_url]
+    )
+    assert_equal body_fixture, captured_body
+    refute captured_body.fetch('products')[0].key?('image_url')
+  end
+
   def test_order_from_rejects_non_array_products
     assert_raises(Paymos::Error) do
       Paymos::Order.from(
@@ -446,10 +585,11 @@ class InvoiceProductsConformanceTest < Minitest::Test
     refute_nil product_block
     assert_includes product_block, 'attr_reader title: String'
     assert_includes product_block, 'attr_reader description: String?'
-    refute_includes product_block, 'image_url'
+    assert_includes product_block, 'attr_reader image_url: String?'
     assert_includes product_block, 'attr_reader quantity: Integer'
     assert_includes product_block, 'attr_reader unit_amount: String'
     assert_includes product_block, '?description: String?'
+    assert_includes product_block, '?image_url: String?'
 
     order_block = RBS.match(/^  class Order < Model\n(.*?)^  end$/m)&.[](1)
     refute_nil order_block

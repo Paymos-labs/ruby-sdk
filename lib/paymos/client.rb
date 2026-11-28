@@ -270,7 +270,7 @@ module Paymos
         raise ArgumentError, 'products items must respond to to_h' unless item.respond_to?(:to_h)
 
         item.to_h.transform_keys(&:to_sym).reject do |key, value|
-          key == :description && value.nil?
+          (key == :description && value.nil?) || key == :image_url || key == :imageUrl
         end
       end
     end

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-11-28
+
+- fix(ruby-sdk): make the conformance test pass rubocop
+- docs(plugins): add 6-language READMEs (EN/zh-CN/ru/es/de/tr) and YouTube walkthrough previews across all 25 Paymos-labs repos
+- fix: close bug batches 11-12 across SDKs, CMS plugins, workers, proxy, backup and admin
+
 ## [1.7.1] - 2026-11-17
 
 - refactor(checkout): remove product images from invoice products

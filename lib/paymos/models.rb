@@ -83,6 +83,26 @@ module Paymos
     fields :title, :description, :quantity, :unit_amount,
            required: %i[title quantity unit_amount]
 
+    # Deprecated compatibility reader preserved from v1.7.0 so callers constructing
+    # InvoiceProduct with `image_url:` (including nil) or reading legacy responses
+    # continue to work; the value is never serialized onto outbound requests.
+    attr_reader :image_url
+
+    def self.from(value)
+      raise Error, 'Paymos API response must be a JSON object' unless value.is_a?(Hash)
+
+      attributes = field_names.to_h { |name| [name, value[name.to_s]] }
+      missing = required_names.select { |name| attributes[name].nil? }
+      raise Error, "Paymos API response is missing: #{missing.join(', ')}" unless missing.empty?
+
+      new(**attributes, image_url: value['image_url'])
+    end
+
+    def initialize(image_url: nil, **attributes)
+      @image_url = Model.deep_freeze(image_url)
+      super(**attributes)
+    end
+
     def to_h
       super.reject { |key, value| key == :description && value.nil? }
     end
