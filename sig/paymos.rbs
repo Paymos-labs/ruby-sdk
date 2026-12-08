@@ -69,6 +69,7 @@ module Paymos
   end
 
   class Model
+    def self.from: (Hash[String | Symbol, untyped] value) -> instance
     def []: (String | Symbol name) -> untyped
     def to_h: () -> Hash[Symbol, untyped]
   end
@@ -279,6 +280,7 @@ module Paymos
   end
 
   class Page[Item] < Model
+    def self.from: [T] (Hash[String | Symbol, untyped] value, item_type: untyped) -> Page[T]
     attr_reader items: Array[Item]
     attr_reader next_cursor: String?
   end
