@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-27
+
+- fix(merchant-api,sdks): close estimate platform-address oracle, add 429 no-store, fix SDK release gates and stale MCP counts
+- feat(merchant-api): add discovery, rates, payout estimate/controls, project payment window, SDK/MCP/docs/Elsa parity
+
 ## [1.8.1] - 2026-12-08
 
 - fix(wave4b1): connect poll recovery, SDK redirect/HTTPS/cursor-cycle guards, release provenance & ops docs (BUG-1180, BUG-1215, BUG-1216, BUG-1226)

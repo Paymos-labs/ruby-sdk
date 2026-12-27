@@ -76,6 +76,59 @@ end
 
 Antworten sind unveränderliche Ruby-Objekte mit dokumentierten RBS-Signaturen (`sig/paymos.rbs`); Request-Schlüsselwörter bleiben im idiomatischen `snake_case` und entsprechen direkt dem Paymos-Wire-Contract.
 
+### Katalog, Wechselkurse und Zahlungsmethoden
+
+```ruby
+# Öffentlicher Asset- und Netzwerkkatalog — GET /v1/catalog (ohne API-Key und HMAC-Header)
+catalog = paymos.catalog.get
+
+# Wechselkurse — GET /v1/rates (Payment-Key pk_ oder Payout-Key rk_)
+rates = paymos.rates.get(currency: %w[USDT USDC], fiat: %w[USD EUR])
+
+# Projekt-Zahlungsmethoden und payment_window_seconds — GET /v1/projects/{project_id}/payment-methods (pk_-Schlüssel)
+methods = paymos.projects.payment_methods("prj_...")
+puts "#{methods.payment_window_seconds}s, #{methods.items.length} methods"
+```
+
+### Auszahlungen, Gebührenschätzung und Idempotenz
+
+Prüfen Sie mit einem Payout-Schlüssel (`rk_test_...` oder `rk_live_...`) verfügbare Netzwerke, Mindestbeträge, Gebühren und eine Warm/Cold-Schätzung vor der Auszahlung:
+
+```ruby
+options = paymos.withdrawals.options
+estimate = paymos.withdrawals.estimate(
+  currency: "USDT",
+  network: "TRC20",
+  destination_address: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
+  amount: "50.00"
+)
+puts "#{estimate.fee} (#{estimate.destination_state}) blockers=#{estimate.blockers}"
+
+begin
+  withdrawal = paymos.withdrawals.create(
+    destination_address: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
+    network: "TRC20",
+    currency: "USDT",
+    amount: "50.00",
+    external_order_id: "payout_2026_05_01_001",
+    max_fee: "2.00" # optionale Gebührenobergrenze
+  )
+rescue Paymos::ConflictError => e
+  if e.code == "withdrawal_fee_exceeded"
+    puts "#{e.actual_fee} > #{e.max_fee}"
+  elsif e.code == "withdrawal_idempotency_conflict"
+    puts "#{e.existing_withdrawal_id}: #{e.conflicting_fields.join(', ')}"
+  end
+  raise
+end
+
+# Nach dem Broadcast enthalten Listeneinträge optional tx_hash und explorer_url
+page = paymos.withdrawals.list(status: [Paymos::WithdrawalStatus::COMPLETED], limit: 20)
+page.items.each { |item| puts "#{item.withdrawal_id} #{item.tx_hash} #{item.explorer_url}" }
+```
+
+Mit `max_fee:` lehnt der Server die Auszahlung per `409 withdrawal_fee_exceeded` (`e.actual_fee`, `e.max_fee`) ab, falls die aktuelle Gebühr darüber liegt. `withdrawals.create` prüft Parameter bei Wiederholungen strikt: dieselbe `external_order_id:` mit identischen Parametern liefert HTTP `200` samt `Idempotent-Replayed: true`, während abweichende Parameter `Paymos::ConflictError` (`409 withdrawal_idempotency_conflict`) mit `e.existing_withdrawal_id` und `e.conflicting_fields` (bei anderen Fehlern standardmäßig `[]`) auslösen.
+
 Erstellen Sie Rechnungs-Rückerstattungen mit einem Payment-Schlüssel. Der Server berechnet den Betrag und liefert ihn als Dezimalzeichenkette zurück; Betrags- oder Zieladress-Argumente gibt es nicht:
 
 ```ruby

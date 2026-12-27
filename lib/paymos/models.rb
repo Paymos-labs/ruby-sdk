@@ -261,6 +261,103 @@ module Paymos
     fields :server_time
   end
 
+  class CatalogItem < Model
+    fields :currency, :network, :chain_id, :token_decimals, :withdrawal_amount_precision,
+           :contract_address, :deposit_status, :withdrawal_status, :min_deposit, :min_withdrawal,
+           required: %i[currency network chain_id token_decimals withdrawal_amount_precision
+                        deposit_status withdrawal_status]
+  end
+
+  class Catalog < Model
+    fields :min_invoice_usd, :max_invoice_usd, :fiat_currencies, :items,
+           required: %i[min_invoice_usd max_invoice_usd fiat_currencies items]
+
+    def self.from(value)
+      model = super
+      raise Error, 'Paymos API catalog items must be an array' unless model.items.is_a?(Array)
+      raise Error, 'Paymos API catalog fiat_currencies must be an array' unless model.fiat_currencies.is_a?(Array)
+
+      new(**model.to_h, items: model.items.map { |item| CatalogItem.from(item) })
+    end
+  end
+
+  class RateItem < Model
+    fields :currency, :fiat, :rate, :as_of,
+           required: %i[currency fiat rate as_of]
+  end
+
+  class Rates < Model
+    fields :items, required: %i[items]
+
+    def self.from(value)
+      model = super
+      raise Error, 'Paymos API rates items must be an array' unless model.items.is_a?(Array)
+
+      new(items: model.items.map { |item| RateItem.from(item) })
+    end
+  end
+
+  class ProjectPaymentMethodItem < Model
+    fields :currency, :network, :chain_id, :token_decimals, :contract_address, :status, :min_deposit,
+           required: %i[currency network chain_id token_decimals status]
+  end
+
+  class ProjectPaymentMethods < Model
+    fields :project_id, :is_test, :min_invoice_usd, :max_invoice_usd, :max_deposit_usd,
+           :customer_fee_percent, :payment_window_seconds, :fiat_currencies, :items,
+           required: %i[project_id is_test min_invoice_usd max_invoice_usd customer_fee_percent
+                        payment_window_seconds fiat_currencies items]
+
+    def self.from(value)
+      model = super
+      raise Error, 'Paymos API payment methods items must be an array' unless model.items.is_a?(Array)
+      raise Error, 'Paymos API fiat_currencies must be an array' unless model.fiat_currencies.is_a?(Array)
+
+      new(**model.to_h, items: model.items.map { |item| ProjectPaymentMethodItem.from(item) })
+    end
+  end
+
+  class WithdrawalOptionItem < Model
+    fields :currency, :network, :chain_id, :token_decimals, :withdrawal_amount_precision,
+           :status, :min_amount, :fee, :cold_destination_fee,
+           required: %i[currency network chain_id token_decimals withdrawal_amount_precision status]
+  end
+
+  class WithdrawalLimits < Model
+    fields :max_amount_usd, :max_active, :free_slots, :whitelist_required,
+           required: %i[whitelist_required]
+  end
+
+  class WithdrawalOptions < Model
+    fields :is_test, :items, :limits, required: %i[is_test items limits]
+
+    def self.from(value)
+      model = super
+      raise Error, 'Paymos API withdrawal options items must be an array' unless model.items.is_a?(Array)
+
+      new(**model.to_h,
+          items: model.items.map { |item| WithdrawalOptionItem.from(item) },
+          limits: WithdrawalLimits.from(model.limits))
+    end
+  end
+
+  class WithdrawalEstimate < Model
+    fields :currency, :network, :token_decimals, :withdrawal_amount_precision, :min_amount,
+           :fee, :cold_destination_fee, :destination_state, :priced_blind, :binding,
+           :estimated_at, :amount, :recipient_amount, :total_debit, :available_balance,
+           :sufficient_balance, :blockers,
+           required: %i[currency network token_decimals withdrawal_amount_precision min_amount
+                        fee destination_state priced_blind binding estimated_at
+                        available_balance blockers]
+
+    def self.from(value)
+      model = super
+      raise Error, 'Paymos API withdrawal estimate blockers must be an array' unless model.blockers.is_a?(Array)
+
+      model
+    end
+  end
+
   class Page < Model
     fields :items, :next_cursor, required: [:items]
 

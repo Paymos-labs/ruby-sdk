@@ -15,6 +15,42 @@ module RefundConformanceFixtures
       destination_address: 'address', created_at: 1_700_000_000
     )
   end
+
+  def contract_route_body(contract, method, path)
+    vectors = contract.fetch('vectors')
+    list_paths = %w[/v1/invoices /v1/withdrawals /v1/refunds /v1/payment-channels]
+    return '{"items":[],"next_cursor":null}' if method == 'GET' && list_paths.include?(path)
+
+    case path
+    when '/v1/time' then '{"server_time":1700000000}'
+    when '/v1/catalog' then JSON.generate(vectors.dig('catalog', 'get', 'response'))
+    when '/v1/rates' then JSON.generate(vectors.dig('rates', 'get', 'response'))
+    when '/v1/withdrawals/options' then JSON.generate(vectors.dig('withdrawals', 'options', 'response'))
+    when '/v1/withdrawals/estimate' then JSON.generate(vectors.dig('withdrawals', 'estimate', 'response'))
+    when '/v1/balances' then '[]'
+    when '/v1/payment-channel-deposits' then '{"items":[],"next_cursor":"cur_1"}'
+    else dynamic_route_body(vectors, path)
+    end
+  end
+
+  def dynamic_route_body(vectors, path)
+    return JSON.generate(vectors.dig('projects', 'payment_methods', 'response')) if path.end_with?('/payment-methods')
+
+    if path.include?('payment-channel-deposits') || path.end_with?('simulate-deposit')
+      return payment_channel_deposit_json
+    end
+
+    return payment_channel_json if path.include?('payment-channels')
+    return invoice_json if path.include?('invoice')
+
+    if path.include?('refunds')
+      return JSON.generate(
+        JSON.parse(withdrawal_json).merge(invoice_id: 'inv_1', mode: 'full', first_sender: 'address')
+      )
+    end
+
+    withdrawal_json
+  end
 end
 
 class SignatureConformanceTest < Minitest::Test
@@ -60,42 +96,26 @@ class SignatureConformanceTest < Minitest::Test
 
   def test_all_contract_routes_are_exposed_and_signed
     calls = []
-    list_paths = ['/v1/invoices', '/v1/withdrawals', '/v1/refunds', '/v1/payment-channels']
     transport = lambda do |method, url, headers, body, _timeout|
       calls << [method, URI(url).request_uri, headers, body]
-      path = URI(url).path
-      response_body = if path == '/v1/time'
-                        '{"server_time":1700000000}'
-                      elsif path == '/v1/balances'
-                        '[]'
-                      elsif method == 'GET' && list_paths.include?(path)
-                        '{"items":[],"next_cursor":null}'
-                      elsif path == '/v1/payment-channel-deposits'
-                        '{"items":[],"next_cursor":"cur_1"}'
-                      elsif path.include?('payment-channel-deposits') || path.end_with?('simulate-deposit')
-                        payment_channel_deposit_json
-                      elsif path.include?('payment-channels')
-                        payment_channel_json
-                      elsif path.include?('refunds')
-                        JSON.generate(JSON.parse(withdrawal_json).merge(
-                                        invoice_id: 'inv_1', mode: 'full', first_sender: 'address'
-                                      ))
-                      elsif path.include?('invoice')
-                        invoice_json
-                      else
-                        withdrawal_json
-                      end
+      response_body = contract_route_body(CONTRACT, method, URI(url).path)
       Paymos::Response.new(status: 200, body: response_body, headers: {})
     end
-    client = Paymos::Client.new(api_key: 'pk', api_secret: 'sk', transport: transport, clock: -> { 1_700_000_000 })
+    client = Paymos::Client.new(api_key: 'pk', api_secret: 'sk', transport:, clock: -> { 1_700_000_000 })
 
     client.system.time
+    client.catalog.get
+    client.rates.get(currency: %w[USDT USDC], fiat: 'USD')
+    client.projects.payment_methods('prj_1')
     client.invoices.create(project_id: 'prj_1', amount: '10.00', currency: 'USD', external_order_id: 'order_1')
     client.invoices.get('id')
     client.invoices.list(status: %w[paid confirming])
     client.invoices.cancel('id', reason: 'merchant request')
     client.invoices.confirm_payment('id', currency: 'USDT', network: 'TRON')
     client.invoices.simulate_payment('id', stage: 'paid')
+    client.withdrawals.options
+    client.withdrawals.estimate(currency: 'USDT', network: 'TRC20',
+                                destination_address: 'TF5sU8ARfUXFwxrdHoQbnU8iEtmkuG8Mpk', amount: '10')
     client.withdrawals.create(destination_address: 'address', network: 'tron', currency: 'USDT', amount: '10.00',
                               external_order_id: 'payout_1')
     client.withdrawals.get('id')
@@ -117,12 +137,18 @@ class SignatureConformanceTest < Minitest::Test
     client.balances.get
 
     expected = CONTRACT.fetch('resources').values.flatten.map do |route|
-      [route['method'], route['path'].gsub('{id}', 'id')]
+      [route['method'], route['path'].gsub('{id}', 'id').gsub('{project_id}', 'prj_1')]
     end
     actual = calls.map { |method, path, _headers, _body| [method, path.split('?', 2).first] }
-    assert_equal 25, actual.length
+    assert_equal 30, actual.length
     assert_equal expected.sort, actual.sort
-    assert(calls.all? { |_method, _path, headers, _body| headers['Authorization'].start_with?('HMAC-SHA256 pk:') })
+    anonymous_paths = %w[/v1/catalog /v1/time]
+    signed_calls = calls.reject { |_m, path, _h, _b| anonymous_paths.include?(path.split('?', 2).first) }
+    assert(signed_calls.all? { |_m, _p, headers, _b| headers['Authorization'].start_with?('HMAC-SHA256 pk:') })
+    catalog_call = calls.find { |_m, path, _h, _b| path.split('?', 2).first == '/v1/catalog' }
+    refute_nil catalog_call
+    refute catalog_call[2].key?('Authorization')
+    refute catalog_call[2].key?('X-Request-Timestamp')
     expected_user_agent = "paymos-ruby/#{Paymos::VERSION}"
     assert(calls.all? { |_method, _path, headers, _body| headers['User-Agent'] == expected_user_agent })
     assert_equal 'a%2Fb', Paymos::Signing.path_segment('a/b')

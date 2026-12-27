@@ -80,6 +80,59 @@ Responses are immutable Ruby objects with documented RBS signatures (`sig/paymos
 keywords remain idiomatic `snake_case` and are converted directly to the Paymos
 wire contract.
 
+### Discovery and exchange rates
+
+```ruby
+# Public asset and network catalog — GET /v1/catalog (no API key or HMAC headers)
+catalog = paymos.catalog.get
+
+# Exchange rates — GET /v1/rates (Payment pk_ or Payout rk_ key)
+rates = paymos.rates.get(currency: %w[USDT USDC], fiat: %w[USD EUR])
+
+# Project payment methods and payment_window_seconds — GET /v1/projects/{project_id}/payment-methods (pk_ key)
+methods = paymos.projects.payment_methods("prj_...")
+puts "#{methods.payment_window_seconds}s, #{methods.items.length} methods"
+```
+
+### Withdrawals, fee estimates, and idempotency
+
+Use a Payout key (`rk_test_...` or `rk_live_...`) to inspect available networks, minimums, fees, and warm/cold destination estimates before creating a withdrawal:
+
+```ruby
+options = paymos.withdrawals.options
+estimate = paymos.withdrawals.estimate(
+  currency: "USDT",
+  network: "TRC20",
+  destination_address: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
+  amount: "50.00"
+)
+puts "#{estimate.fee} (#{estimate.destination_state}) blockers=#{estimate.blockers}"
+
+begin
+  withdrawal = paymos.withdrawals.create(
+    destination_address: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
+    network: "TRC20",
+    currency: "USDT",
+    amount: "50.00",
+    external_order_id: "payout_2026_05_01_001",
+    max_fee: "2.00" # optional fee ceiling
+  )
+rescue Paymos::ConflictError => e
+  if e.code == "withdrawal_fee_exceeded"
+    puts "#{e.actual_fee} > #{e.max_fee}"
+  elsif e.code == "withdrawal_idempotency_conflict"
+    puts "#{e.existing_withdrawal_id}: #{e.conflicting_fields.join(', ')}"
+  end
+  raise
+end
+
+# Withdrawal list items include optional tx_hash and explorer_url once broadcast
+page = paymos.withdrawals.list(status: [Paymos::WithdrawalStatus::COMPLETED], limit: 20)
+page.items.each { |item| puts "#{item.withdrawal_id} #{item.tx_hash} #{item.explorer_url}" }
+```
+
+Passing `max_fee:` rejects a payout with `409 withdrawal_fee_exceeded` (`e.actual_fee`, `e.max_fee`) when the live network fee exceeds your cap. `withdrawals.create` validates parameters strictly on replay: reusing `external_order_id:` with identical parameters returns HTTP `200` with `Idempotent-Replayed: true`, while changing parameters raises `Paymos::ConflictError` (`409 withdrawal_idempotency_conflict`) exposing `e.existing_withdrawal_id` and `e.conflicting_fields` (empty array `[]` by default on other errors).
+
 Create invoice refunds with a Payment key. The server calculates the amount and
 returns it as a decimal string; there are no amount or destination arguments:
 

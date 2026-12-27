@@ -76,6 +76,59 @@ end
 
 Las respuestas son objetos Ruby inmutables con firmas RBS documentadas (`sig/paymos.rbs`); los argumentos con nombre mantienen el formato idiomático `snake_case` y se traducen directamente al contrato de red de Paymos.
 
+### Catálogo, tipos de cambio y métodos de pago
+
+```ruby
+# Catálogo público de activos y redes — GET /v1/catalog (sin clave API ni cabeceras HMAC)
+catalog = paymos.catalog.get
+
+# Tipos de cambio — GET /v1/rates (clave Payment pk_ o Payout rk_)
+rates = paymos.rates.get(currency: %w[USDT USDC], fiat: %w[USD EUR])
+
+# Métodos de pago del proyecto y payment_window_seconds — GET /v1/projects/{project_id}/payment-methods (clave pk_)
+methods = paymos.projects.payment_methods("prj_...")
+puts "#{methods.payment_window_seconds}s, #{methods.items.length} methods"
+```
+
+### Retiros, estimación de comisión e idempotencia
+
+Usa una clave Payout (`rk_test_...` o `rk_live_...`) para consultar redes disponibles, mínimos, comisiones y la estimación `warm`/`cold` antes de crear un retiro:
+
+```ruby
+options = paymos.withdrawals.options
+estimate = paymos.withdrawals.estimate(
+  currency: "USDT",
+  network: "TRC20",
+  destination_address: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
+  amount: "50.00"
+)
+puts "#{estimate.fee} (#{estimate.destination_state}) blockers=#{estimate.blockers}"
+
+begin
+  withdrawal = paymos.withdrawals.create(
+    destination_address: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
+    network: "TRC20",
+    currency: "USDT",
+    amount: "50.00",
+    external_order_id: "payout_2026_05_01_001",
+    max_fee: "2.00" # límite máximo de comisión opcional
+  )
+rescue Paymos::ConflictError => e
+  if e.code == "withdrawal_fee_exceeded"
+    puts "#{e.actual_fee} > #{e.max_fee}"
+  elsif e.code == "withdrawal_idempotency_conflict"
+    puts "#{e.existing_withdrawal_id}: #{e.conflicting_fields.join(', ')}"
+  end
+  raise
+end
+
+# Los elementos de withdrawals.list incluyen tx_hash y explorer_url opcionales al difundirse
+page = paymos.withdrawals.list(status: [Paymos::WithdrawalStatus::COMPLETED], limit: 20)
+page.items.each { |item| puts "#{item.withdrawal_id} #{item.tx_hash} #{item.explorer_url}" }
+```
+
+Pasar `max_fee:` rechaza el retiro con `409 withdrawal_fee_exceeded` (`e.actual_fee`, `e.max_fee`) si la comisión real supera ese tope. `withdrawals.create` valida estrictamente los parámetros al reintentar: repetir el mismo `external_order_id:` con parámetros idénticos devuelve HTTP `200` con `Idempotent-Replayed: true`, mientras que cambiar parámetros lanza `Paymos::ConflictError` (`409 withdrawal_idempotency_conflict`) con `e.existing_withdrawal_id` y `e.conflicting_fields` (array vacío `[]` por defecto en otros errores).
+
 Crea reembolsos de facturas con una clave Payment. El servidor calcula el importe y lo devuelve como cadena decimal; no hay argumentos de importe ni de destino:
 
 ```ruby

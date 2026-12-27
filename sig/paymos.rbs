@@ -23,6 +23,10 @@ module Paymos
     def errors: () -> Array[Hash[String, untyped]]
     def code: () -> String
     def field: () -> untyped
+    def actual_fee: () -> String?
+    def max_fee: () -> String?
+    def existing_withdrawal_id: () -> String?
+    def conflicting_fields: () -> Array[String]
     def detail: () -> String
     def retry_after_seconds: (?now: Time) -> Integer?
   end
@@ -279,6 +283,104 @@ module Paymos
     attr_reader server_time: Integer
   end
 
+  class CatalogItem < Model
+    attr_reader currency: String
+    attr_reader network: String
+    attr_reader chain_id: Integer
+    attr_reader token_decimals: Integer
+    attr_reader withdrawal_amount_precision: Integer
+    attr_reader contract_address: String?
+    attr_reader deposit_status: String
+    attr_reader withdrawal_status: String
+    attr_reader min_deposit: String?
+    attr_reader min_withdrawal: String?
+  end
+
+  class Catalog < Model
+    attr_reader min_invoice_usd: String
+    attr_reader max_invoice_usd: String
+    attr_reader fiat_currencies: Array[String]
+    attr_reader items: Array[CatalogItem]
+  end
+
+  class RateItem < Model
+    attr_reader currency: String
+    attr_reader fiat: String
+    attr_reader rate: String
+    attr_reader as_of: Integer
+  end
+
+  class Rates < Model
+    attr_reader items: Array[RateItem]
+  end
+
+  class ProjectPaymentMethodItem < Model
+    attr_reader currency: String
+    attr_reader network: String
+    attr_reader chain_id: Integer
+    attr_reader token_decimals: Integer
+    attr_reader contract_address: String?
+    attr_reader status: String
+    attr_reader min_deposit: String?
+  end
+
+  class ProjectPaymentMethods < Model
+    attr_reader project_id: String
+    attr_reader is_test: bool
+    attr_reader min_invoice_usd: String
+    attr_reader max_invoice_usd: String
+    attr_reader max_deposit_usd: String?
+    attr_reader customer_fee_percent: Integer
+    attr_reader payment_window_seconds: Integer
+    attr_reader fiat_currencies: Array[String]
+    attr_reader items: Array[ProjectPaymentMethodItem]
+  end
+
+  class WithdrawalOptionItem < Model
+    attr_reader currency: String
+    attr_reader network: String
+    attr_reader chain_id: Integer
+    attr_reader token_decimals: Integer
+    attr_reader withdrawal_amount_precision: Integer
+    attr_reader status: String
+    attr_reader min_amount: String?
+    attr_reader fee: String?
+    attr_reader cold_destination_fee: String?
+  end
+
+  class WithdrawalLimits < Model
+    attr_reader max_amount_usd: String?
+    attr_reader max_active: Integer?
+    attr_reader free_slots: Integer?
+    attr_reader whitelist_required: bool
+  end
+
+  class WithdrawalOptions < Model
+    attr_reader is_test: bool
+    attr_reader items: Array[WithdrawalOptionItem]
+    attr_reader limits: WithdrawalLimits
+  end
+
+  class WithdrawalEstimate < Model
+    attr_reader currency: String
+    attr_reader network: String
+    attr_reader token_decimals: Integer
+    attr_reader withdrawal_amount_precision: Integer
+    attr_reader min_amount: String
+    attr_reader fee: String
+    attr_reader cold_destination_fee: String?
+    attr_reader destination_state: String
+    attr_reader priced_blind: bool
+    attr_reader binding: bool
+    attr_reader estimated_at: Integer
+    attr_reader amount: String?
+    attr_reader recipient_amount: String?
+    attr_reader total_debit: String?
+    attr_reader available_balance: String
+    attr_reader sufficient_balance: bool?
+    attr_reader blockers: Array[String]
+  end
+
   class Page[Item] < Model
     def self.from: [T] (Hash[String | Symbol, untyped] value, item_type: untyped) -> Page[T]
     attr_reader items: Array[Item]
@@ -304,8 +406,22 @@ module Paymos
          | (?max_pages: Integer, **untyped filters) -> Enumerator[InvoiceListItem, void]
   end
 
+  class CatalogResource
+    def get: () -> Catalog
+  end
+
+  class RatesResource
+    def get: (?currency: String | Array[String]?, ?fiat: String | Array[String]?) -> Rates
+  end
+
+  class Projects
+    def payment_methods: (String project_id) -> ProjectPaymentMethods
+  end
+
   class Withdrawals
-    def create: (destination_address: String, network: String, currency: String, amount: String, external_order_id: String) -> Withdrawal
+    def options: () -> WithdrawalOptions
+    def estimate: (currency: String, network: String, ?destination_address: String?, ?amount: String?) -> WithdrawalEstimate
+    def create: (destination_address: String, network: String, currency: String, amount: String, external_order_id: String, ?max_fee: String?) -> Withdrawal
     def get: (String withdrawal_id) -> Withdrawal
     def list: (?limit: Integer?, ?cursor: String?, ?status: String | Array[String]?, ?external_order_id: String?, ?created_from: Integer?, ?created_to: Integer?) -> Page[Withdrawal]
     def cancel: (String withdrawal_id, reason: String) -> Withdrawal
@@ -349,6 +465,9 @@ module Paymos
   end
 
   class Client
+    attr_reader catalog: CatalogResource
+    attr_reader rates: RatesResource
+    attr_reader projects: Projects
     attr_reader invoices: Invoices
     attr_reader withdrawals: Withdrawals
     attr_reader refunds: Refunds

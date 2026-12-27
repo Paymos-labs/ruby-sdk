@@ -76,6 +76,59 @@ end
 
 所有响应均为不可变 Ruby 对象并附带完整的 RBS 类型签名（`sig/paymos.rbs`）；请求关键字参数保持符合 Ruby 习惯的 `snake_case`，直接对应 Paymos 协议字段。
 
+### 目录查询、汇率与项目支付方式
+
+```ruby
+# 公开资产与网络目录 — GET /v1/catalog（不发送 API 密钥或 HMAC 请求头）
+catalog = paymos.catalog.get
+
+# 实时汇率 — GET /v1/rates（支持 pk_ 或 rk_ 密钥）
+rates = paymos.rates.get(currency: %w[USDT USDC], fiat: %w[USD EUR])
+
+# 项目支付方式与 payment_window_seconds — GET /v1/projects/{project_id}/payment-methods（需要 pk_ 密钥）
+methods = paymos.projects.payment_methods("prj_...")
+puts "#{methods.payment_window_seconds}s, #{methods.items.length} methods"
+```
+
+### 提现、费用预估与幂等校验
+
+发起提现前，使用出款密钥（`rk_test_...` 或 `rk_live_...`）查询可用网络、最低限额、手续费以及目标地址的 `warm`/`cold` 预估：
+
+```ruby
+options = paymos.withdrawals.options
+estimate = paymos.withdrawals.estimate(
+  currency: "USDT",
+  network: "TRC20",
+  destination_address: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
+  amount: "50.00"
+)
+puts "#{estimate.fee} (#{estimate.destination_state}) blockers=#{estimate.blockers}"
+
+begin
+  withdrawal = paymos.withdrawals.create(
+    destination_address: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
+    network: "TRC20",
+    currency: "USDT",
+    amount: "50.00",
+    external_order_id: "payout_2026_05_01_001",
+    max_fee: "2.00" # 可选手续费上限
+  )
+rescue Paymos::ConflictError => e
+  if e.code == "withdrawal_fee_exceeded"
+    puts "#{e.actual_fee} > #{e.max_fee}"
+  elsif e.code == "withdrawal_idempotency_conflict"
+    puts "#{e.existing_withdrawal_id}: #{e.conflicting_fields.join(', ')}"
+  end
+  raise
+end
+
+# 广播上链后，提现列表条目包含可选的 tx_hash 与 explorer_url
+page = paymos.withdrawals.list(status: [Paymos::WithdrawalStatus::COMPLETED], limit: 20)
+page.items.each { |item| puts "#{item.withdrawal_id} #{item.tx_hash} #{item.explorer_url}" }
+```
+
+传入 `max_fee:` 可在实时手续费超过上限时直接拒绝出款（`409 withdrawal_fee_exceeded`，附带 `e.actual_fee` 与 `e.max_fee`）。`withdrawals.create` 在重放时严格校验参数：相同 `external_order_id:` 且参数完全一致返回 HTTP `200` 与 `Idempotent-Replayed: true`，参数不一致则抛出 `Paymos::ConflictError`（`409 withdrawal_idempotency_conflict`），可通过 `e.existing_withdrawal_id` 和 `e.conflicting_fields`（其他错误默认为空数组 `[]`）查看冲突详情。
+
 使用 `Payment` 密钥发起账单退款。退款金额由服务端计算并以十进制字符串返回，调用时无需传入金额或目标地址参数：
 
 ```ruby

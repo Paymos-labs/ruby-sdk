@@ -76,6 +76,59 @@ end
 
 Ответы возвращаются как неизменяемые Ruby-объекты с документированными RBS-сигнатурами (`sig/paymos.rbs`). Именованные аргументы запросов остаются в привычном `snake_case` и напрямую совпадают с сетевым контрактом Paymos.
 
+### Каталог, курсы и методы оплаты
+
+```ruby
+# Публичный каталог активов и сетей — GET /v1/catalog (без API-ключа и HMAC-заголовков)
+catalog = paymos.catalog.get
+
+# Актуальные курсы — GET /v1/rates (ключ pk_ или rk_)
+rates = paymos.rates.get(currency: %w[USDT USDC], fiat: %w[USD EUR])
+
+# Методы оплаты проекта и payment_window_seconds — GET /v1/projects/{project_id}/payment-methods (ключ pk_)
+methods = paymos.projects.payment_methods("prj_...")
+puts "#{methods.payment_window_seconds}s, #{methods.items.length} methods"
+```
+
+### Выводы, оценка комиссии и идемпотентность
+
+С ключом выплат (`rk_test_...` или `rk_live_...`) проверьте доступные сети, минимумы, комиссии и оценку адреса (`warm`/`cold`) до создания вывода:
+
+```ruby
+options = paymos.withdrawals.options
+estimate = paymos.withdrawals.estimate(
+  currency: "USDT",
+  network: "TRC20",
+  destination_address: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
+  amount: "50.00"
+)
+puts "#{estimate.fee} (#{estimate.destination_state}) blockers=#{estimate.blockers}"
+
+begin
+  withdrawal = paymos.withdrawals.create(
+    destination_address: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
+    network: "TRC20",
+    currency: "USDT",
+    amount: "50.00",
+    external_order_id: "payout_2026_05_01_001",
+    max_fee: "2.00" # необязательный потолок комиссии
+  )
+rescue Paymos::ConflictError => e
+  if e.code == "withdrawal_fee_exceeded"
+    puts "#{e.actual_fee} > #{e.max_fee}"
+  elsif e.code == "withdrawal_idempotency_conflict"
+    puts "#{e.existing_withdrawal_id}: #{e.conflicting_fields.join(', ')}"
+  end
+  raise
+end
+
+# После отправки транзакции элементы списка содержат tx_hash и explorer_url
+page = paymos.withdrawals.list(status: [Paymos::WithdrawalStatus::COMPLETED], limit: 20)
+page.items.each { |item| puts "#{item.withdrawal_id} #{item.tx_hash} #{item.explorer_url}" }
+```
+
+Аргумент `max_fee:` отклонит вывод с кодом `409 withdrawal_fee_exceeded` (`e.actual_fee`, `e.max_fee`), если текущая комиссия сети превысит заданный предел. В `withdrawals.create` при повторе действует строгая проверка параметров: тот же `external_order_id:` с прежними параметрами вернёт HTTP `200` и заголовок `Idempotent-Replayed: true`, а изменённые параметры поднимут `Paymos::ConflictError` (`409 withdrawal_idempotency_conflict`) с `e.existing_withdrawal_id` и `e.conflicting_fields` (пустой массив `[]` по умолчанию для остальных ошибок).
+
 Возвраты по счетам создаются с `Payment`-ключом. Сумму вычисляет сервер и возвращает её в виде десятичной строки — аргументов для суммы и адреса получателя нет:
 
 ```ruby

@@ -19,7 +19,8 @@ module Paymos
   class Client
     SAFE_METHODS = %w[GET HEAD OPTIONS].freeze
 
-    attr_reader :invoices, :withdrawals, :refunds, :balances, :system, :payment_channels, :payment_channel_deposits
+    attr_reader :catalog, :rates, :projects, :invoices, :withdrawals, :refunds, :balances, :system,
+                :payment_channels, :payment_channel_deposits
 
     def initialize(api_key:, api_secret:, base_url: 'https://api.paymos.io', timeout: 30,
                    max_retries: 2, base_delay: 0.150, transport: nil,
@@ -41,6 +42,9 @@ module Paymos
       @clock = clock
       @sleeper = sleeper
       @random = random
+      @catalog = CatalogResource.new(self)
+      @rates = RatesResource.new(self)
+      @projects = Projects.new(self)
       @invoices = Invoices.new(self)
       @withdrawals = Withdrawals.new(self)
       @refunds = Refunds.new(self)
@@ -50,21 +54,14 @@ module Paymos
       @system = System.new(self)
     end
 
-    def request(method, path, payload: nil, query: '')
+    def request(method, path, payload: nil, query: '', authenticated: true)
       method = method.to_s.upcase
       body = payload.nil? ? '' : JSON.generate(payload)
       attempts = 0
 
       loop do
         begin
-          timestamp = @clock.call.to_i.to_s
-          headers = {
-            'Authorization' => Signing.authorization(@api_key, @api_secret, timestamp, method, path, query, body),
-            'X-Request-Timestamp' => timestamp,
-            'Content-Type' => 'application/json',
-            'Accept' => 'application/json',
-            'User-Agent' => "paymos-ruby/#{VERSION}"
-          }
+          headers = request_headers(method, path, query, body, authenticated:)
           response = @transport.call(method, "#{@base_url}#{path}#{query}", headers, body.empty? ? nil : body, @timeout)
         rescue IOError, SystemCallError, Timeout::Error, SocketError => e
           if attempts < @max_retries && SAFE_METHODS.include?(method)
@@ -100,6 +97,21 @@ module Paymos
     end
 
     private
+
+    def request_headers(method, path, query, body, authenticated:)
+      headers = {
+        'Accept' => 'application/json',
+        'User-Agent' => "paymos-ruby/#{VERSION}"
+      }
+      return headers unless authenticated
+
+      timestamp = @clock.call.to_i.to_s
+      headers.merge(
+        'Authorization' => Signing.authorization(@api_key, @api_secret, timestamp, method, path, query, body),
+        'X-Request-Timestamp' => timestamp,
+        'Content-Type' => 'application/json'
+      )
+    end
 
     # The API secret signs every request, so the scheme decides whether that credential is
     # readable in transit. HTTPS in production; plain HTTP only against a loopback host, which
@@ -277,12 +289,29 @@ module Paymos
   end
 
   class Withdrawals < Resource
-    def create(destination_address:, network:, currency:, amount:, external_order_id:)
+    def options
+      WithdrawalOptions.from(@client.request('GET', '/v1/withdrawals/options'))
+    end
+
+    def estimate(currency:, network:, destination_address: nil, amount: nil)
+      values = { currency:, network: }
+      missing = values.select { |_name, value| !value.is_a?(String) || value.strip.empty? }.keys
+      raise ArgumentError, "Required values are missing: #{missing.join(', ')}" unless missing.empty?
+
+      validate_optional_string(:destination_address, destination_address)
+      validate_optional_string(:amount, amount)
+      payload = { currency:, network:, destination_address:, amount: }.compact
+      WithdrawalEstimate.from(@client.request('POST', '/v1/withdrawals/estimate', payload:))
+    end
+
+    def create(destination_address:, network:, currency:, amount:, external_order_id:, max_fee: nil)
       values = { destination_address:, network:, currency:, amount:, external_order_id: }
       missing = values.select { |_name, value| !value.is_a?(String) || value.strip.empty? }.keys
       raise ArgumentError, "Required values are missing: #{missing.join(', ')}" unless missing.empty?
 
-      Withdrawal.from(@client.request('POST', '/v1/withdrawals', payload: values))
+      validate_optional_string(:max_fee, max_fee)
+      payload = values.merge(max_fee:).compact
+      Withdrawal.from(@client.request('POST', '/v1/withdrawals', payload:))
     end
 
     def get(withdrawal_id) = Withdrawal.from(@client.request('GET', "/v1/withdrawals/#{segment(withdrawal_id)}"))
@@ -307,6 +336,36 @@ module Paymos
       return enum_for(__method__, max_pages: max_pages, **filters) unless block_given?
 
       Pagination.each(method(:list), filters, max_pages:, &block)
+    end
+
+    private
+
+    def validate_optional_string(name, value)
+      return if value.nil?
+      return if value.is_a?(String) && !value.strip.empty?
+
+      raise ArgumentError, "#{name} must be a non-empty string"
+    end
+  end
+
+  class CatalogResource < Resource
+    def get
+      Catalog.from(@client.request('GET', '/v1/catalog', authenticated: false))
+    end
+  end
+
+  class RatesResource < Resource
+    def get(currency: nil, fiat: nil)
+      filters = { currency:, fiat: }.compact
+      Rates.from(@client.request('GET', '/v1/rates', query: Signing.query(filters)))
+    end
+  end
+
+  class Projects < Resource
+    def payment_methods(project_id)
+      ProjectPaymentMethods.from(
+        @client.request('GET', "/v1/projects/#{segment(project_id)}/payment-methods")
+      )
     end
   end
 

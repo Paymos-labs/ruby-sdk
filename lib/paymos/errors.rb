@@ -33,6 +33,26 @@ module Paymos
       problem&.fetch('field', nil)
     end
 
+    def actual_fee
+      value = problem&.fetch('actual_fee', nil)
+      value.is_a?(String) ? value : nil
+    end
+
+    def max_fee
+      value = problem&.fetch('max_fee', nil)
+      value.is_a?(String) ? value : nil
+    end
+
+    def existing_withdrawal_id
+      value = problem&.fetch('existing_withdrawal_id', nil)
+      value.is_a?(String) ? value : nil
+    end
+
+    def conflicting_fields
+      value = problem.is_a?(Hash) ? problem['conflicting_fields'] : nil
+      value.is_a?(Array) ? value.grep(String) : []
+    end
+
     def detail
       value = problem&.fetch('detail', nil)
       value ||= code unless code.empty?

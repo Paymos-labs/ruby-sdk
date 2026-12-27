@@ -76,6 +76,59 @@ end
 
 Yanıtlar, belgelenmiş RBS imzalarına (`sig/paymos.rbs`) sahip değiştirilemez (immutable) Ruby nesneleridir; istek anahtar sözcükleri Ruby alışkanlığına uygun `snake_case` olarak kalır ve doğrudan Paymos iletim sözleşmesine dönüştürülür.
 
+### Katalog, kurlar ve ödeme yöntemleri
+
+```ruby
+# Herkese açık varlık ve ağ kataloğu — GET /v1/catalog (API anahtarı veya HMAC başlığı olmadan)
+catalog = paymos.catalog.get
+
+# Güncel kurlar — GET /v1/rates (Payment pk_ veya Payout rk_ anahtarı)
+rates = paymos.rates.get(currency: %w[USDT USDC], fiat: %w[USD EUR])
+
+# Proje ödeme yöntemleri ve payment_window_seconds — GET /v1/projects/{project_id}/payment-methods (pk_ anahtarı)
+methods = paymos.projects.payment_methods("prj_...")
+puts "#{methods.payment_window_seconds}s, #{methods.items.length} methods"
+```
+
+### Çekimler, komisyon tahmini ve idempotans
+
+Çekim oluşturmadan önce bir Payout anahtarıyla (`rk_test_...` veya `rk_live_...`) uygun ağları, alt limitleri, komisyonları ve `warm`/`cold` hedef tahminini kontrol edin:
+
+```ruby
+options = paymos.withdrawals.options
+estimate = paymos.withdrawals.estimate(
+  currency: "USDT",
+  network: "TRC20",
+  destination_address: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
+  amount: "50.00"
+)
+puts "#{estimate.fee} (#{estimate.destination_state}) blockers=#{estimate.blockers}"
+
+begin
+  withdrawal = paymos.withdrawals.create(
+    destination_address: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
+    network: "TRC20",
+    currency: "USDT",
+    amount: "50.00",
+    external_order_id: "payout_2026_05_01_001",
+    max_fee: "2.00" # isteğe bağlı komisyon tavanı
+  )
+rescue Paymos::ConflictError => e
+  if e.code == "withdrawal_fee_exceeded"
+    puts "#{e.actual_fee} > #{e.max_fee}"
+  elsif e.code == "withdrawal_idempotency_conflict"
+    puts "#{e.existing_withdrawal_id}: #{e.conflicting_fields.join(', ')}"
+  end
+  raise
+end
+
+# Çekim ağa yayınlandıktan sonra liste öğelerinde tx_hash ve explorer_url yer alır
+page = paymos.withdrawals.list(status: [Paymos::WithdrawalStatus::COMPLETED], limit: 20)
+page.items.each { |item| puts "#{item.withdrawal_id} #{item.tx_hash} #{item.explorer_url}" }
+```
+
+`max_fee:` tanımlandığında canlı ağ komisyonu tavanı aşarsa işlem `409 withdrawal_fee_exceeded` (`e.actual_fee`, `e.max_fee`) ile reddedilir. `withdrawals.create` tekrarda parametreleri sıkı biçimde doğrular: aynı `external_order_id:` ve birebir aynı parametrelerle tekrar çağrı HTTP `200` ile `Idempotent-Replayed: true` döndürür; farklı parametrelerde `Paymos::ConflictError` (`409 withdrawal_idempotency_conflict`, `e.existing_withdrawal_id` ve diğer hatalarda varsayılan olarak `[]` dönen `e.conflicting_fields`) fırlatılır.
+
 Fatura iadelerini bir Payment anahtarıyla oluşturun. Sunucu tutarı hesaplar ve ondalık dize olarak döndürür; tutar veya hedef adres argümanı yoktur:
 
 ```ruby
