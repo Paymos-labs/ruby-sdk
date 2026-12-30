@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-30
+
+- fix(plugins,sdks): harden webhook env parity, retry storms, SSRF, redirects & release scripts (Waves 3-10)
+
 ## [1.9.0] - 2026-12-27
 
 - fix(merchant-api,sdks): close estimate platform-address oracle, add 429 no-store, fix SDK release gates and stale MCP counts

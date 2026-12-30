@@ -260,6 +260,21 @@ class RefundReadTest < Minitest::Test
     assert_empty @calls
   end
 
+  def test_resource_methods_reject_dot_segment_ids_without_a_request
+    client = stub_client
+
+    ['.', '..', ' . ', ' .. ', "\t..\n"].each do |id|
+      assert_raises(ArgumentError) { client.refunds.get(id) }
+      assert_raises(ArgumentError) { client.refunds.simulate(id, status: 'completed') }
+      assert_raises(ArgumentError) { client.invoices.get(id) }
+      assert_raises(ArgumentError) { client.withdrawals.get(id) }
+      assert_raises(ArgumentError) { client.payment_channels.get(id) }
+      assert_raises(ArgumentError) { client.payment_channel_deposits.get(id) }
+      assert_raises(ArgumentError) { client.projects.payment_methods(id) }
+    end
+    assert_empty @calls
+  end
+
   def test_list_sends_all_filters_and_signs_the_exact_encoded_query
     client = stub_client([200, { items: [refund], next_cursor: 'cur_next' }])
     page = client.refunds.list(invoice_id: create_args[:invoice_id], status: %w[created completed],

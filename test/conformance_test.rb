@@ -149,6 +149,10 @@ class SignatureConformanceTest < Minitest::Test
     refute_nil catalog_call
     refute catalog_call[2].key?('Authorization')
     refute catalog_call[2].key?('X-Request-Timestamp')
+    time_call = calls.find { |_m, path, _h, _b| path.split('?', 2).first == '/v1/time' }
+    refute_nil time_call
+    refute time_call[2].key?('Authorization')
+    refute time_call[2].key?('X-Request-Timestamp')
     expected_user_agent = "paymos-ruby/#{Paymos::VERSION}"
     assert(calls.all? { |_method, _path, headers, _body| headers['User-Agent'] == expected_user_agent })
     assert_equal 'a%2Fb', Paymos::Signing.path_segment('a/b')

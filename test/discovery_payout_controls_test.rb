@@ -384,4 +384,64 @@ class PayoutCreateAndErrorsTest < Minitest::Test
     refute_includes RBS, 'def conflicting_fields: () -> Array[String]?'
     assert_includes RBS, '?max_fee: String?'
   end
+
+  def test_base_url_origin_validation_parity
+    valid_urls = [
+      'https://api.paymos.io',
+      'https://api.paymos.io/',
+      'https://sandbox.paymos.io:8443/',
+      'http://localhost:8080',
+      'http://localhost:8080/',
+      'http://127.0.0.1:8080',
+      'http://127.0.0.1:8080/',
+      'http://[::1]:8080',
+      'http://[::1]:8080/'
+    ]
+    valid_urls.each do |url|
+      client = Paymos::Client.new(api_key: 'pk_test_key', api_secret: 'sk_test_secret', base_url: url)
+      assert_instance_of Paymos::Client, client
+    end
+
+    invalid_urls = [
+      '',
+      '   ',
+      'http://api.paymos.io',
+      'http://example.com:8080',
+      'ftp://api.paymos.io',
+      'https://',
+      'https://:443',
+      'https://api.paymos.io:',
+      'https:api.paymos.io',
+      'https://api.paymos.io/v1',
+      'https://api.paymos.io/proxy',
+      'https://api.paymos.io//',
+      'https://api.paymos.io///',
+      'http://127.0.0.1:8080/v1',
+      'http://127.0.0.1:8080///',
+      'https://api.paymos.io/.',
+      'https://api.paymos.io/a/..',
+      'https://api.paymos.io?foo=bar',
+      'https://api.paymos.io/?foo=bar',
+      'https://api.paymos.io?',
+      'https://api.paymos.io#frag',
+      'https://api.paymos.io/#frag',
+      'https://api.paymos.io#',
+      'https://user:pass@api.paymos.io',
+      'https://user@api.paymos.io',
+      'https://:pass@api.paymos.io',
+      'https://@api.paymos.io',
+      'http://user:pass@127.0.0.1:8080',
+      'https://%6c%6f%63%61%6c%68%6f%73%74',
+      'http://%6c%6f%63%61%6c%68%6f%73%74:8080',
+      'https://api.paymos.io%2e',
+      'http://[::1%25eth0]:8080',
+      'https://api.paymos.io\\v1',
+      "https://api.paymos.io\r\n"
+    ]
+    invalid_urls.each do |url|
+      assert_raises(Paymos::ConfigurationError, "Expected rejection for #{url.inspect}") do
+        Paymos::Client.new(api_key: 'pk_test_key', api_secret: 'sk_test_secret', base_url: url)
+      end
+    end
+  end
 end

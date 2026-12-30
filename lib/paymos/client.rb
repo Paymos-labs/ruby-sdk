@@ -117,18 +117,35 @@ module Paymos
     # readable in transit. HTTPS in production; plain HTTP only against a loopback host, which
     # is what a local integration test points at. Mirrors the Rust SDK's validate_base_url.
     def validate_base_url(base_url)
-      raise ConfigurationError, 'base_url is required' if base_url.to_s.strip.empty?
+      raise ConfigurationError, 'base_url is required' unless base_url.is_a?(String) && !base_url.strip.empty?
 
-      origin = URI.parse(base_url)
-      unless origin.absolute? && origin.host && [nil, '', '/'].include?(origin.path) &&
-             origin.query.nil? && origin.fragment.nil?
+      if base_url.match?(/[\x00-\x20\x7f%?#@\\]/) || !base_url.match?(%r{\Ahttps?://}i)
         raise ConfigurationError, 'base_url must be an absolute origin without a path'
       end
 
-      loopback = %w[localhost 127.0.0.1 ::1].include?(origin.host.to_s.downcase)
-      return if origin.scheme == 'https' || (origin.scheme == 'http' && loopback)
+      origin = URI.parse(base_url)
+      unless valid_base_origin?(base_url, origin)
+        raise ConfigurationError, 'base_url must be an absolute origin without a path'
+      end
+
+      scheme = origin.scheme.to_s.downcase
+      loopback = %w[localhost 127.0.0.1 ::1 [::1]].include?(origin.host.to_s.downcase)
+      return if scheme == 'https' || (scheme == 'http' && loopback)
 
       raise ConfigurationError, 'base_url must use HTTPS (HTTP is allowed only for loopback tests)'
+    rescue URI::InvalidURIError => e
+      raise ConfigurationError, "base_url is invalid: #{e.message}"
+    end
+
+    def valid_base_origin?(base_url, origin)
+      origin.absolute? &&
+        !origin.host.to_s.empty? &&
+        origin.userinfo.nil? &&
+        [nil, '', '/'].include?(origin.path) &&
+        origin.query.nil? &&
+        origin.fragment.nil? &&
+        (origin.port.nil? || origin.port.between?(1, 65_535)) &&
+        !base_url.delete_suffix('/').end_with?(':')
     end
 
     def default_transport(method, url, headers, body, timeout)
@@ -183,6 +200,7 @@ module Paymos
 
     def segment(value)
       raise ArgumentError, 'Resource ID is required' unless value.is_a?(String) && !value.strip.empty?
+      raise ArgumentError, 'Resource ID must not be a dot path segment' if %w[. ..].include?(value.strip)
 
       Signing.path_segment(value)
     end
@@ -506,7 +524,7 @@ module Paymos
   end
 
   class System < Resource
-    def time = ServerTime.from(@client.request('GET', '/v1/time'))
+    def time = ServerTime.from(@client.request('GET', '/v1/time', authenticated: false))
   end
 
   module Pagination
